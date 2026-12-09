@@ -7,6 +7,7 @@ const {
     logOrderToTracker,
     getAllOrders,
     updateOrderStatus,
+    assignDeliveryPartner,
 } = require('../controllers/orderController');
 const { isAuthenticated, authorizeRoles } = require('../middleware/auth');
 
@@ -21,5 +22,6 @@ router.get('/:id', getOrder);
 router.post('/:id/cancel', cancelOrder);
 router.post('/:id/log', logOrderToTracker);
 router.patch('/:id/status', authorizeRoles('admin'), updateOrderStatus);
+router.patch('/:id/assign', authorizeRoles('admin'), assignDeliveryPartner);
 
 module.exports = router;

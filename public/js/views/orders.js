@@ -185,6 +185,16 @@ export async function orderDetailView(el, { match }) {
 
                     <section class="card">
                         <h2>Delivery</h2>
+                        ${order.deliveryPartner && order.status !== 'cancelled' ? html`
+                            <div class="rider-card">
+                                <span class="avatar avatar-admin" aria-hidden="true">🛵</span>
+                                <div>
+                                    <span class="muted small">${order.status === 'delivered' ? 'Delivered by' : order.status === 'out_for_delivery' ? 'On the way with' : 'Your delivery partner'}</span>
+                                    <b class="block">${order.deliveryPartner.name}</b>
+                                </div>
+                                ${order.deliveryPartner.phone && order.status !== 'delivered'
+                                    ? html`<a class="btn btn-ghost btn-sm" href="tel:${order.deliveryPartner.phone.replace(/[^\d+]/g, '')}">📞 Call</a>` : ''}
+                            </div>` : ''}
                         <p>${order.deliveryAddress.line1}<br>${order.deliveryAddress.city} ${order.deliveryAddress.pincode}</p>
                         <p class="muted">📞 ${order.phone}</p>
                         ${order.notes ? html`<p class="note">“${order.notes}”</p>` : ''}

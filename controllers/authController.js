@@ -1,6 +1,8 @@
 const User = require('../models/userModel');
 const ErrorHandler = require('../utils/errorHandler');
+const jwt = require('jsonwebtoken');
 const sendToken = require('../utils/sendToken');
+const shifts = require('../utils/shifts');
 
 // POST /api/auth/register
 exports.register = async (req, res, next) => {
@@ -25,11 +27,26 @@ exports.login = async (req, res, next) => {
         return next(new ErrorHandler('Invalid email or password', 401));
     }
 
+    // Logging in puts a delivery partner online: their login hours start now
+    if (user.role === 'delivery') {
+        await shifts.goOnline(user._id).catch((err) => console.error('Could not start shift:', err.message));
+    }
+
     sendToken(user, 200, res);
 };
 
 // POST /api/auth/logout
-exports.logout = (req, res) => {
+exports.logout = async (req, res) => {
+    // A delivery partner who logs out goes offline: their shift ends now
+    const token = req.cookies?.token;
+    if (token) {
+        try {
+            const { id } = jwt.verify(token, process.env.JWT_SECRET_KEY);
+            const user = await User.findById(id).select('role');
+            if (user?.role === 'delivery') await shifts.goOffline(user._id, 'logout');
+        } catch { /* an invalid or expired token: nothing to end */ }
+    }
+
     res.clearCookie('token', {
         httpOnly: true,
         sameSite: 'lax',

@@ -18,7 +18,7 @@ const email = (process.argv[2] || '').toLowerCase().trim();
         console.error(`No user registered with ${email}. Register on the site first.`);
         process.exitCode = 1;
     } else {
-        console.log(`${user.name} <${user.email}> is now an admin. Log out and back in to see the Admin page.`);
+        console.log(`${user.name} <${user.email}> is now an admin. Refresh the site to see the Admin tab.`);
     }
     await mongoose.disconnect();
 })().catch(async (err) => {

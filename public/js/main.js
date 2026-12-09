@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { store, on, setUser, refreshUser, loadMenu, cartCount } from './store.js';
-import { html, setHTML, toast, setCurrency, emptyState } from './ui.js';
+import { html, setHTML, toast, setCurrency, emptyState, confirmDialog } from './ui.js';
 import { initCart, closeCart, openCart } from './views/cart.js';
 import { menuView } from './views/menu.js';
 import { loginView, registerView } from './views/auth.js';
@@ -9,18 +9,27 @@ import { ordersView, orderDetailView } from './views/orders.js';
 import { trackerView } from './views/tracker.js';
 import { profileView } from './views/profile.js';
 import { adminView } from './views/admin.js';
+import { deliveryView, deliveryHistoryView, deliveryEarningsView, deliveryOrderView } from './views/delivery.js';
 
+// customer: pages for people ordering food. Delivery partners have their own app (views/delivery.js) and are sent there instead.
 const routes = [
-    { path: /^\/$/, view: menuView, nav: 'menu' },
+    { path: /^\/$/, view: menuView, nav: 'menu', customer: true },
     { path: /^\/login$/, view: loginView, guestOnly: true },
     { path: /^\/register$/, view: registerView, guestOnly: true },
-    { path: /^\/checkout$/, view: checkoutView, auth: true },
-    { path: /^\/orders$/, view: ordersView, auth: true, nav: 'orders' },
-    { path: /^\/orders\/([a-f0-9]{24})$/, view: orderDetailView, auth: true, nav: 'orders' },
-    { path: /^\/tracker$/, view: trackerView, auth: true, nav: 'tracker' },
+    { path: /^\/checkout$/, view: checkoutView, auth: true, customer: true },
+    { path: /^\/orders$/, view: ordersView, auth: true, nav: 'orders', customer: true },
+    { path: /^\/orders\/([a-f0-9]{24})$/, view: orderDetailView, auth: true, nav: 'orders', customer: true },
+    { path: /^\/tracker$/, view: trackerView, auth: true, nav: 'tracker', customer: true },
     { path: /^\/profile$/, view: profileView, auth: true },
-    { path: /^\/admin$/, view: adminView, admin: true, nav: 'admin' },
+    { path: /^\/admin$/, view: adminView, roles: ['admin'], nav: 'admin' },
+    { path: /^\/deliveries$/, view: deliveryView, roles: ['delivery'], nav: 'd-home' },
+    { path: /^\/deliveries\/history$/, view: deliveryHistoryView, roles: ['delivery'], nav: 'd-history' },
+    { path: /^\/deliveries\/earnings$/, view: deliveryEarningsView, roles: ['delivery'], nav: 'd-earnings' },
+    { path: /^\/deliveries\/([a-f0-9]{24})$/, view: deliveryOrderView, roles: ['delivery'], nav: 'd-history' },
 ];
+
+const isRider = () => store.user?.role === 'delivery';
+const homeHash = () => (isRider() ? '#/deliveries' : '#/');
 
 const viewEl = document.getElementById('view');
 let cleanup = null;
@@ -48,25 +57,29 @@ async function router() {
     closeCart();
 
     const route = routes.find((r) => r.path.test(path));
+    if (route?.customer && isRider()) {
+        location.replace('#/deliveries');
+        return;
+    }
     currentNav = route?.nav || '';
     renderHeader();
 
     if (!route) {
         setHTML(viewEl, emptyState('🧭', 'Page not found', 'That page does not exist.',
-            html`<a class="btn btn-primary" href="#/">Back to the menu</a>`));
+            html`<a class="btn btn-primary" href="${homeHash()}">Back to home</a>`));
         return;
     }
-    if ((route.auth || route.admin) && !store.user) {
+    if ((route.auth || route.roles) && !store.user) {
         location.replace(`#/login?next=${encodeURIComponent(path)}`);
         return;
     }
-    if (route.admin && store.user.role !== 'admin') {
-        setHTML(viewEl, emptyState('🔒', 'Admins only', 'Your account does not have access to this page.',
-            html`<a class="btn btn-primary" href="#/">Back to the menu</a>`));
+    if (route.roles && !route.roles.includes(store.user.role)) {
+        setHTML(viewEl, emptyState('🔒', route.roles.includes('admin') ? 'Admins only' : 'Delivery partners only', 'Your account does not have access to this page.',
+            html`<a class="btn btn-primary" href="${homeHash()}">Back to home</a>`));
         return;
     }
     if (route.guestOnly && store.user) {
-        location.replace('#/');
+        location.replace(homeHash());
         return;
     }
 
@@ -89,6 +102,11 @@ async function router() {
             location.replace(`#/login?next=${encodeURIComponent(path)}`);
             return;
         }
+        // The role was changed while the page was open: reload it so the header and guard update
+        if (err.status === 403 && route.roles) {
+            const user = await refreshUser().catch(() => store.user);
+            if (!route.roles.includes(user?.role)) { router(); return; }
+        }
         if (container.isConnected) container.replaceChildren(errorView(err, router));
     }
 }
@@ -96,12 +114,27 @@ async function router() {
 // ---- Header ----------------------------------------------------------------
 function renderHeader() {
     const user = store.user;
-    const links = [
-        ['menu', '#/', '🍲', 'Menu'],
-        ['orders', '#/orders', '🧾', 'Orders'],
-        ['tracker', '#/tracker', '📊', 'Tracker'],
-    ];
+    const rider = isRider();
+    // Delivery partners get the partner app: no menu, cart, orders or food tracker
+    const links = rider
+        ? [
+            ['d-home', '#/deliveries', '🏠', 'Home'],
+            ['d-history', '#/deliveries/history', '🧾', 'History'],
+            ['d-earnings', '#/deliveries/earnings', '💰', 'Earnings'],
+        ]
+        : [
+            ['menu', '#/', '🍲', 'Menu'],
+            ['orders', '#/orders', '🧾', 'Orders'],
+            ['tracker', '#/tracker', '📊', 'Tracker'],
+        ];
     if (user?.role === 'admin') links.push(['admin', '#/admin', '🛠️', 'Admin']);
+
+    document.body.classList.toggle('partner-mode', rider);
+    document.getElementById('cartBtn').hidden = rider;
+    const brand = document.querySelector('.brand');
+    brand.href = homeHash();
+    brand.querySelector('.brand-tag')?.remove();
+    if (rider) brand.insertAdjacentHTML('beforeend', '<span class="brand-tag">Partner</span>');
 
     setHTML(document.getElementById('nav'), html`${links.map(([key, href, icon, label]) => html`
         <a href="${href}" class="nav-link ${currentNav === key ? 'active' : ''}" ${currentNav === key ? html`aria-current="page"` : ''}>
@@ -115,10 +148,16 @@ function renderHeader() {
                 <summary aria-label="Account menu"><span class="avatar">${initial}</span><span class="user-name">${user.name.split(' ')[0]}</span></summary>
                 <div class="user-dropdown">
                     <div class="user-dropdown-head"><b>${user.name}</b><span>${user.email}</span></div>
-                    <a href="#/profile">👤 Profile &amp; goals</a>
-                    <a href="#/orders">🧾 My orders</a>
-                    <a href="#/tracker">📊 Food tracker</a>
-                    <button type="button" data-logout>↩ Log out</button>
+                    ${rider
+                        ? html`
+                            <a href="#/profile">👤 Profile</a>
+                            <a href="#/deliveries/earnings">💰 Earnings &amp; login hours</a>
+                            <button type="button" data-logout>↩ Go offline &amp; log out</button>`
+                        : html`
+                            <a href="#/profile">👤 Profile &amp; goals</a>
+                            <a href="#/orders">🧾 My orders</a>
+                            <a href="#/tracker">📊 Food tracker</a>
+                            <button type="button" data-logout>↩ Log out</button>`}
                 </div>
             </details>`
         : html`
@@ -139,6 +178,7 @@ function renderCartCount() {
 document.getElementById('userArea').addEventListener('click', async (e) => {
     if (e.target.closest('a')) e.target.closest('details')?.removeAttribute('open');
     if (!e.target.closest('[data-logout]')) return;
+    if (isRider() && !(await confirmDialog("Log out? You'll go offline and your login hours stop.", { confirmText: 'Log out', danger: true }))) return;
     try {
         await api('/auth/logout', { method: 'POST' });
     } finally {

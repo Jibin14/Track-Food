@@ -5,6 +5,8 @@ module.exports = {
     freeDeliveryMin: 499, // orders with a subtotal at or above this ship free
     taxRate: 0.05,
     maxQtyPerItem: 20,
+    // What a delivery partner earns per delivered order: base pay + a share of the order's delivery fee
+    riderPay: { base: 30, shareOfDeliveryFee: 0.5 },
 
     categories: ['Starters', 'Bowls', 'Burgers & Wraps', 'Pizza', 'Mains', 'Desserts', 'Drinks'],
     tags: ['veg', 'vegan', 'spicy', 'high-protein', 'gluten-free'],

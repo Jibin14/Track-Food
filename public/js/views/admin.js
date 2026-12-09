@@ -1,9 +1,30 @@
 import { api, qs } from '../api.js';
 import { store, loadMenu } from '../store.js';
 import {
-    html, setHTML, money, num, fmtDateTime, shortId, statusBadge, statusLabel, toast,
+    html, setHTML, money, num, fmtDateTime, fmtTime, shortId, statusBadge, statusLabel, toast,
     confirmDialog, openModal, formValues, withBusy, emptyState, isSameDay, TAG_LABELS,
 } from '../ui.js';
+
+const fmtDate = (d) => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+const ROLE_LABELS = { user: '👤 User', delivery: '🛵 Delivery partner', admin: '🛠️ Admin' };
+const ROLE_BADGE = {
+    user: html`<span class="badge badge-muted">User</span>`,
+    delivery: html`<span class="badge status-out_for_delivery">🛵 Delivery</span>`,
+    admin: html`<span class="badge badge-brand">🛠️ Admin</span>`,
+};
+// 12 characters without look-alikes (0/O, 1/l/I), easy to read out or type
+const makePassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const bytes = crypto.getRandomValues(new Uint32Array(12));
+    return [...bytes].map((b) => chars[b % chars.length]).join('');
+};
+
+const ROLE_CONFIRM = {
+    user: 'They will be a regular customer with no extra access.',
+    delivery: 'They will get a Deliveries page where they can accept, pick up and deliver orders, and see customer addresses and phone numbers for the orders they take.',
+    admin: "They will be able to manage all orders, the menu and other people's roles.",
+};
 
 const POLL_MS = 20000;
 const NEXT_LABEL = {
@@ -14,7 +35,19 @@ const NEXT_LABEL = {
 };
 
 export async function adminView(el) {
-    const state = { tab: 'orders', status: 'active', orders: [] };
+    const state = { tab: 'orders', status: 'active', orders: [], users: null, userSearch: '', userRole: 'all' };
+
+    const loadUsers = async () => {
+        const data = await api('/users');
+        state.users = data.users;
+        state.userTotals = { total: data.total, roles: data.roles };
+        state.riders = data.users.filter((u) => u.role === 'delivery');
+    };
+    // Delivery partners, for the "assign rider" picker on each order
+    const loadRiders = async () => {
+        const { users } = await api(`/users${qs({ role: 'delivery' })}`);
+        state.riders = users;
+    };
 
     const loadOrders = async () => {
         const { orders } = await api(`/orders/admin/all${qs({ status: state.status === 'active' || state.status === 'all' ? '' : state.status })}`);
@@ -24,7 +57,25 @@ export async function adminView(el) {
         state.allForStats = state.status === 'active' || state.status === 'all' ? orders : state.allForStats;
     };
 
-    await Promise.all([loadOrders(), loadMenu()]);
+    await Promise.all([loadOrders(), loadMenu(), loadRiders()]);
+
+    const ACTIVE = ['placed', 'preparing', 'out_for_delivery'];
+    const riderLine = (o) => {
+        const p = o.deliveryPartner;
+        if (!ACTIVE.includes(o.status)) {
+            return p ? html`<div>🛵 ${o.status === 'delivered' ? 'Delivered by' : 'Rider:'} <b>${p.name}</b></div>` : '';
+        }
+        // The current rider stays in the list even if they are no longer a delivery partner
+        const riders = p && !state.riders.some((r) => r._id === p._id) ? [...state.riders, p] : state.riders;
+        return html`
+            <label class="rider-pick">
+                <span>🛵 Rider</span>
+                <select data-action="assign" data-id="${o._id}" aria-label="Delivery partner for ${shortId(o._id)}">
+                    <option value="" ${p ? '' : 'selected'}>${state.riders.length ? 'Not assigned' : 'No delivery partners yet'}</option>
+                    ${riders.map((r) => html`<option value="${r._id}" ${p && p._id === r._id ? 'selected' : ''}>${r.name}</option>`)}
+                </select>
+            </label>`;
+    };
 
     const stats = () => {
         const all = state.allForStats || [];
@@ -62,6 +113,7 @@ export async function adminView(el) {
                             <div>👤 ${o.user?.name || 'Deleted user'} <span class="muted">${o.user?.email || ''}</span></div>
                             <div>📍 ${o.deliveryAddress.line1}, ${o.deliveryAddress.city} ${o.deliveryAddress.pincode}</div>
                             <div>📞 ${o.phone}</div>
+                            ${riderLine(o)}
                             ${o.notes ? html`<div class="note">“${o.notes}”</div>` : ''}
                         </div>
                     </div>
@@ -105,18 +157,170 @@ export async function adminView(el) {
             </table>
         </div>`;
 
+    const filteredUsers = () => {
+        const q = state.userSearch.trim().toLowerCase();
+        return (state.users || []).filter((u) =>
+            (state.userRole === 'all' || u.role === state.userRole) &&
+            (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
+    };
+
+    const usersTable = () => {
+        const list = filteredUsers();
+        if (list.length === 0) return emptyState('🔍', 'No matching accounts', 'Try a different name or email.');
+        return html`
+            <div class="card table-wrap">
+                <table class="table users-table">
+                    <thead><tr><th>Account</th><th>Role</th><th>Joined</th><th class="num">Orders</th><th class="num">Spent</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                        ${list.map((u) => html`
+                            <tr>
+                                <td>
+                                    <div class="user-cell">
+                                        <span class="avatar ${u.role === 'admin' ? 'avatar-admin' : ''}" aria-hidden="true">${(u.name || '?').trim().charAt(0).toUpperCase()}</span>
+                                        <div><b>${u.name}</b>${u.isSelf ? html` <span class="badge badge-muted">You</span>` : ''}<span class="block muted small">${u.email}</span></div>
+                                    </div>
+                                </td>
+                                <td>
+                                    ${ROLE_BADGE[u.role] || ROLE_BADGE.user}
+                                    ${u.deliveries ? html`<span class="block muted small">${num(u.deliveries.delivered)} delivered${u.deliveries.active ? ` · ${u.deliveries.active} active` : ''}</span>` : ''}
+                                    ${u.role === 'delivery' ? html`<span class="block small ${u.onlineSince ? 'ok' : 'muted'}">${u.onlineSince ? `● Online since ${fmtTime(u.onlineSince)}` : '○ Offline'}</span>` : ''}
+                                </td>
+                                <td>${fmtDate(u.createdAt)}</td>
+                                <td class="num">${num(u.orders)}</td>
+                                <td class="num">${money(u.spent)}</td>
+                                <td class="row-actions">
+                                    ${u.isSelf
+                                        ? html`<span class="muted small" title="Another admin has to change your role">Can't change own role</span>`
+                                        : html`
+                                            <select class="role-select" data-action="set-role" data-id="${u._id}" aria-label="Role for ${u.name}">
+                                                ${Object.entries(ROLE_LABELS).map(([r, label]) => html`<option value="${r}" ${u.role === r ? 'selected' : ''}>${label}</option>`)}
+                                            </select>`}
+                                </td>
+                            </tr>`)}
+                    </tbody>
+                </table>
+            </div>`;
+    };
+
+    const usersPanel = () => {
+        if (!state.users) return html`<div class="loading small"><span class="spinner" aria-hidden="true"></span>Loading accounts…</div>`;
+        const t = state.userTotals;
+        return html`
+            <div class="panel-head users-head">
+                <button class="btn btn-primary" type="button" data-action="new-user">+ Add user</button>
+                <label class="search">
+                    <span aria-hidden="true">🔎</span>
+                    <span class="sr-only">Search accounts</span>
+                    <input type="search" data-role="user-search" placeholder="Search by name or email" value="${state.userSearch}" autocomplete="off">
+                </label>
+                <div class="chips" role="group" aria-label="Filter accounts by role">
+                    ${[['all', `All (${t.total})`], ['admin', `Admins (${t.roles.admin})`], ['delivery', `Delivery (${t.roles.delivery})`], ['user', `Users (${t.roles.user})`]].map(([key, label]) => html`
+                        <button type="button" class="chip ${state.userRole === key ? 'active' : ''}" data-user-role="${key}" aria-pressed="${state.userRole === key}">${label}</button>`)}
+                </div>
+            </div>
+            <p class="muted small users-note"><b>Delivery partners</b> get a Deliveries page to accept, pick up and deliver orders. <b>Admins</b> manage orders, the menu and roles. Nobody can change their own role, and there is always at least one admin.</p>
+            <div data-role="users-table">${usersTable()}</div>`;
+    };
+
     const render = () => {
         setHTML(el, html`
             <div class="page-head page-head-row">
-                <div><h1>Admin</h1><p class="muted">Run the kitchen: move orders along and manage the menu.</p></div>
+                <div><h1>Admin</h1><p class="muted">Run the kitchen: move orders along, manage the menu and your team.</p></div>
                 <span class="muted small live"><span class="pulse" aria-hidden="true"></span> Orders refresh automatically</span>
             </div>
             ${stats()}
             <div class="tabs" role="tablist">
                 <button type="button" role="tab" class="tab ${state.tab === 'orders' ? 'active' : ''}" data-tab="orders" aria-selected="${state.tab === 'orders'}">🧾 Orders</button>
                 <button type="button" role="tab" class="tab ${state.tab === 'menu' ? 'active' : ''}" data-tab="menu" aria-selected="${state.tab === 'menu'}">🍲 Menu</button>
+                <button type="button" role="tab" class="tab ${state.tab === 'users' ? 'active' : ''}" data-tab="users" aria-selected="${state.tab === 'users'}">👥 Users</button>
             </div>
-            <div class="tab-panel">${state.tab === 'orders' ? ordersPanel() : menuPanel()}</div>`);
+            <div class="tab-panel">${state.tab === 'orders' ? ordersPanel() : state.tab === 'menu' ? menuPanel() : usersPanel()}</div>`);
+    };
+
+    // Admin creates an account for someone else and picks its role
+    const userForm = () => {
+        openModal({
+            title: 'Add a user',
+            body: html`
+                <form class="form" data-role="user-form" novalidate>
+                    <label>Full name<input name="name" maxlength="50" required autocomplete="off"></label>
+                    <label>Email<input type="email" name="email" required autocomplete="off"></label>
+                    <label>Role
+                        <select name="role">
+                            ${Object.entries(ROLE_LABELS).map(([r, label]) => html`<option value="${r}" ${r === 'user' ? 'selected' : ''}>${label}</option>`)}
+                        </select>
+                        <span class="hint" data-role="role-hint">${ROLE_CONFIRM.user}</span>
+                    </label>
+                    <label><span>Phone <span class="muted" data-role="phone-opt">(optional)</span></span>
+                        <input type="tel" name="phone" placeholder="+91 98765 43210" autocomplete="off">
+                    </label>
+                    <label>Starting password
+                        <span class="pw-row">
+                            <input type="text" name="password" minlength="8" required value="${makePassword()}" autocomplete="off" spellcheck="false">
+                            <button class="btn btn-ghost btn-sm" type="button" data-role="regen">↻ New</button>
+                        </span>
+                        <span class="hint">You'll see it once after saving. Pass it on to them; they can change it under Profile.</span>
+                    </label>
+                    <div class="form-actions">
+                        <button class="btn btn-ghost" type="button" data-close>Cancel</button>
+                        <button class="btn btn-primary" type="submit">Add user</button>
+                    </div>
+                </form>`,
+            onMount: (modal, close) => {
+                const form = modal.querySelector('form');
+                const roleSel = form.querySelector('[name="role"]');
+                roleSel.addEventListener('change', () => {
+                    form.querySelector('[data-role="role-hint"]').textContent = ROLE_CONFIRM[roleSel.value];
+                    form.querySelector('[data-role="phone-opt"]').textContent = roleSel.value === 'delivery' ? '(required for delivery partners)' : '(optional)';
+                });
+                form.querySelector('[data-role="regen"]').addEventListener('click', () => {
+                    form.querySelector('[name="password"]').value = makePassword();
+                });
+                form.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const d = formValues(form);
+                    if (!d.name.trim()) return toast('Please enter a name', 'error');
+                    if (!/^\S+@\S+\.\S+$/.test(d.email.trim())) return toast('Please enter a valid email', 'error');
+                    if (d.password.length < 8) return toast('The password must be at least 8 characters', 'error');
+                    if (d.role === 'delivery' && !d.phone.trim()) return toast('Add a phone number so customers can call the rider', 'error');
+                    withBusy(form.querySelector('[type="submit"]'), async () => {
+                        const { user, message } = await api('/users', {
+                            method: 'POST',
+                            body: { name: d.name.trim(), email: d.email.trim(), password: d.password, role: d.role, phone: d.phone.trim() },
+                        });
+                        close();
+                        toast(message, 'success');
+                        showCredentials(user, d.password);
+                        await loadUsers();
+                        if (el.isConnected) render();
+                    });
+                });
+            },
+        });
+    };
+
+    // Shown once, right after creating an account
+    const showCredentials = (user, password) => {
+        const text = `TrackFood login\nSite: ${location.origin}\nEmail: ${user.email}\nPassword: ${password}`;
+        openModal({
+            title: 'Account created',
+            body: html`
+                <p><b>${user.name}</b> can log in now as ${ROLE_BADGE[user.role]}.</p>
+                <div class="credentials">
+                    <div><span class="muted small">Email</span><b>${user.email}</b></div>
+                    <div><span class="muted small">Password</span><b class="mono">${password}</b></div>
+                </div>
+                <p class="muted small">This password won't be shown again. Send it to them privately.</p>
+                <div class="form-actions">
+                    <button class="btn btn-ghost" type="button" data-role="copy">📋 Copy login details</button>
+                    <button class="btn btn-primary" type="button" data-close>Done</button>
+                </div>`,
+            onMount: (modal) => {
+                modal.querySelector('[data-role="copy"]').addEventListener('click', async () => {
+                    try { await navigator.clipboard.writeText(text); toast('Copied', 'success'); } catch { toast('Copy failed, please select the text instead', 'error'); }
+                });
+            },
+        });
     };
 
     const itemForm = (item) => {
@@ -192,7 +396,18 @@ export async function adminView(el) {
 
     el.addEventListener('click', async (e) => {
         const tab = e.target.closest('[data-tab]');
-        if (tab) { state.tab = tab.dataset.tab; render(); return; }
+        if (tab) {
+            state.tab = tab.dataset.tab;
+            render();
+            // Fetch accounts fresh every time the tab is opened
+            if (state.tab === 'users') {
+                await withBusy(null, async () => { await loadUsers(); if (el.isConnected && state.tab === 'users') render(); });
+            }
+            return;
+        }
+
+        const roleChip = e.target.closest('[data-user-role]');
+        if (roleChip) { state.userRole = roleChip.dataset.userRole; render(); return; }
 
         const status = e.target.closest('[data-status]');
         if (status) {
@@ -214,6 +429,7 @@ export async function adminView(el) {
                 render();
             });
         }
+        if (action === 'new-user') userForm();
         if (action === 'new-item') itemForm(null);
         if (action === 'edit-item') itemForm(store.menu.find((i) => i._id === id));
         if (action === 'delete-item') {
@@ -228,7 +444,47 @@ export async function adminView(el) {
         }
     });
 
+    el.addEventListener('input', (e) => {
+        if (!e.target.matches('[data-role="user-search"]')) return;
+        state.userSearch = e.target.value;
+        const box = el.querySelector('[data-role="users-table"]');
+        if (box) setHTML(box, usersTable());
+    });
+
     el.addEventListener('change', async (e) => {
+        // Users tab: change someone's role
+        const roleSel = e.target.closest('[data-action="set-role"]');
+        if (roleSel) {
+            const u = state.users.find((x) => x._id === roleSel.dataset.id);
+            const role = roleSel.value;
+            const ok = await confirmDialog(
+                `Change ${u.name} (${u.email}) from ${ROLE_LABELS[u.role]} to ${ROLE_LABELS[role]}? ${ROLE_CONFIRM[role]}`,
+                { confirmText: 'Change role', danger: u.role === 'admin' });
+            if (!ok) { roleSel.value = u.role; return; }
+            roleSel.disabled = true;
+            await withBusy(null, async () => {
+                const { message } = await api(`/users/${u._id}/role`, { method: 'PATCH', body: { role } });
+                toast(message, 'success');
+            });
+            // Reload either way so the list shows what the server has
+            await withBusy(null, loadUsers);
+            if (el.isConnected) render();
+            return;
+        }
+
+        // Orders tab: assign / change / remove the rider
+        const assign = e.target.closest('[data-action="assign"]');
+        if (assign) {
+            assign.disabled = true;
+            await withBusy(null, async () => {
+                const { order } = await api(`/orders/${assign.dataset.id}/assign`, { method: 'PATCH', body: { partner: assign.value || null } });
+                toast(order.deliveryPartner ? `${shortId(order._id)} → ${order.deliveryPartner.name}` : `${shortId(order._id)} has no rider now`, 'success');
+            });
+            await withBusy(null, loadOrders);
+            if (el.isConnected) render();
+            return;
+        }
+
         const toggle = e.target.closest('[data-action="toggle"]');
         if (!toggle) return;
         toggle.disabled = true;
@@ -243,9 +499,10 @@ export async function adminView(el) {
     render();
 
     const timer = setInterval(async () => {
-        // Don't redraw under an open dialog or on the menu tab
+        // Don't redraw under an open dialog, on other tabs, or while a rider picker is open
         if (document.hidden || state.tab !== 'orders' || document.querySelector('.modal-wrap')) return;
-        try { await loadOrders(); if (el.isConnected) render(); } catch { /* next tick */ }
+        if (el.contains(document.activeElement) && document.activeElement.matches('select')) return;
+        try { await Promise.all([loadOrders(), loadRiders()]); if (el.isConnected) render(); } catch { /* next tick */ }
     }, POLL_MS);
     return () => clearInterval(timer);
 }

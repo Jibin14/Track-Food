@@ -33,10 +33,10 @@ const userSchema = new mongoose.Schema(
             minLength: [8, 'Password must be at least 8 characters'],
             select: false, // never returned from queries unless asked for with .select('+password')
         },
-        // Only settable from the database or scripts/makeAdmin.js, never through the API
+        // Users can never change their own role. Admins change roles via PATCH /api/users/:id/role (Admin > Users), or use scripts/makeAdmin.js for the first admin
         role: {
             type: String,
-            enum: ['user', 'admin'],
+            enum: ['user', 'delivery', 'admin'],
             default: 'user',
         },
         phone: {

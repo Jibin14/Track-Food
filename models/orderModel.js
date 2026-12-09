@@ -70,11 +70,17 @@ const orderSchema = new mongoose.Schema(
             },
         ],
         loggedToTracker: { type: Boolean, default: false },
+        // The rider bringing the order (a user with the "delivery" role)
+        deliveryPartner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        assignedAt: { type: Date, default: null },
+        // What the rider earned for it, fixed when it is delivered (see utils/shifts.js)
+        riderEarning: { type: Number, default: null },
     },
     { timestamps: true }
 );
 
 orderSchema.index({ user: 1, createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ deliveryPartner: 1, status: 1 });
 
 module.exports = mongoose.model('Order', orderSchema);

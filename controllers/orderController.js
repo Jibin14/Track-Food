@@ -2,11 +2,13 @@ const mongoose = require('mongoose');
 const Order = require('../models/orderModel');
 const MenuItem = require('../models/menuItemModel');
 const Food = require('../models/foodModel');
+const User = require('../models/userModel');
 const ErrorHandler = require('../utils/errorHandler');
 const { priceOrder, round2 } = require('../utils/pricing');
 const { maxQtyPerItem, mealTypes, orderStatuses, statusTransitions } = require('../config/appConfig');
 
 const MAX_LINES = 50;
+const ACTIVE_STATUSES = ['placed', 'preparing', 'out_for_delivery'];
 
 // Admins can see any order; everyone else only their own (others look like 404s)
 const findVisibleOrder = async (req) => {
@@ -89,6 +91,7 @@ exports.getMyOrders = async (req, res) => {
 // GET /api/orders/:id
 exports.getOrder = async (req, res) => {
     const order = await findVisibleOrder(req);
+    await order.populate('deliveryPartner', 'name phone');
     res.status(200).json({ success: true, order });
 };
 
@@ -164,7 +167,8 @@ exports.getAllOrders = async (req, res) => {
     const orders = await Order.find(filter)
         .sort({ createdAt: -1 })
         .limit(200)
-        .populate('user', 'name email');
+        .populate('user', 'name email')
+        .populate('deliveryPartner', 'name phone');
     res.status(200).json({ success: true, count: orders.length, orders });
 };
 
@@ -191,6 +195,31 @@ exports.updateOrderStatus = async (req, res) => {
         throw new ErrorHandler('The order changed while you were updating it, please refresh', 409);
     }
 
-    const updated = await Order.findById(order._id).populate('user', 'name email');
+    const updated = await Order.findById(order._id).populate('user', 'name email').populate('deliveryPartner', 'name phone');
     res.status(200).json({ success: true, order: updated });
+};
+
+// PATCH /api/orders/:id/assign  Body: { partner: <user id> | null }  (admin)
+// Gives an active order to a delivery partner, swaps the rider, or removes them.
+exports.assignDeliveryPartner = async (req, res) => {
+    const partnerId = req.body?.partner ?? null;
+    let partner = null;
+    if (partnerId !== null) {
+        partner = await User.findById(partnerId).select('name role');
+        if (!partner || partner.role !== 'delivery') {
+            throw new ErrorHandler('Choose an account with the delivery partner role', 400);
+        }
+    }
+
+    const result = await Order.updateOne(
+        { _id: req.params.id, status: { $in: ACTIVE_STATUSES } },
+        { $set: { deliveryPartner: partner ? partner._id : null, assignedAt: partner ? new Date() : null } }
+    );
+    if (result.matchedCount === 0) {
+        if (!(await Order.exists({ _id: req.params.id }))) throw new ErrorHandler('Order not found', 404);
+        throw new ErrorHandler('Only orders that are still in progress can be assigned', 409);
+    }
+
+    const order = await Order.findById(req.params.id).populate('user', 'name email').populate('deliveryPartner', 'name phone');
+    res.status(200).json({ success: true, order });
 };
