@@ -8,6 +8,13 @@ const IDLE_MS = 2 * 60 * 60 * 1000;
 // What the rider earns for one delivered order
 const earningFor = (order) => round2(riderPay.base + (order.deliveryFee || 0) * riderPay.shareOfDeliveryFee);
 
+// Milliseconds of a shift that fall inside [from, to); an open shift runs until now
+const msInRange = (s, from, to) => {
+    const start = Math.max(new Date(s.startedAt).getTime(), from.getTime());
+    const end = Math.min(s.endedAt ? new Date(s.endedAt).getTime() : Date.now(), to.getTime());
+    return Math.max(0, end - start);
+};
+
 // Ends shifts that went idle (the rider closed the app without going offline)
 async function closeStale(partner) {
     const filter = { isOpen: true, lastSeenAt: { $lt: new Date(Date.now() - IDLE_MS) } };
@@ -50,4 +57,4 @@ async function goOffline(partner, reason = 'offline') {
     );
 }
 
-module.exports = { IDLE_MS, earningFor, closeStale, touch, goOnline, goOffline };
+module.exports = { IDLE_MS, earningFor, msInRange, closeStale, touch, goOnline, goOffline };

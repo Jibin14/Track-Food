@@ -5,6 +5,8 @@ import {
     confirmDialog, openModal, formValues, withBusy, emptyState, isSameDay, TAG_LABELS,
 } from '../ui.js';
 
+import { RANGES, END_REASONS, fmtDuration } from './delivery.js';
+
 const fmtDate = (d) => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 const ROLE_LABELS = { user: '👤 User', delivery: '🛵 Delivery partner', admin: '🛠️ Admin' };
@@ -35,7 +37,7 @@ const NEXT_LABEL = {
 };
 
 export async function adminView(el) {
-    const state = { tab: 'orders', status: 'active', orders: [], users: null, userSearch: '', userRole: 'all' };
+    const state = { tab: 'orders', status: 'active', orders: [], users: null, userSearch: '', userRole: 'all', hours: null, hoursRange: 'today', openRider: null };
 
     const loadUsers = async () => {
         const data = await api('/users');
@@ -47,6 +49,13 @@ export async function adminView(el) {
     const loadRiders = async () => {
         const { users } = await api(`/users${qs({ role: 'delivery' })}`);
         state.riders = users;
+    };
+
+    // Riders tab: every driver's login hours, deliveries and pay for the chosen period
+    const loadHours = async () => {
+        const [from, to] = RANGES[state.hoursRange].get(new Date());
+        const data = await api(`/users/riders/hours?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`);
+        state.hours = data.riders;
     };
 
     const loadOrders = async () => {
@@ -222,6 +231,82 @@ export async function adminView(el) {
             <div data-role="users-table">${usersTable()}</div>`;
     };
 
+    const ridersPanel = () => {
+        if (!state.hours) return html`<div class="loading small"><span class="spinner" aria-hidden="true"></span>Loading riders…</div>`;
+        const label = RANGES[state.hoursRange].label.toLowerCase();
+        const riders = [...state.hours].sort((a, b) => (b.onlineSince ? 1 : 0) - (a.onlineSince ? 1 : 0) || b.loginMs - a.loginMs || a.name.localeCompare(b.name));
+        const sum = (k) => riders.reduce((s, r) => s + r[k], 0);
+        const chips = html`
+            <div class="chips" role="group" aria-label="Period">
+                ${['today', 'yesterday', 'week', 'lastweek', 'month'].map((k) => html`
+                    <button type="button" class="chip ${state.hoursRange === k ? 'active' : ''}" data-hours-range="${k}" aria-pressed="${String(state.hoursRange === k)}">${RANGES[k].label}</button>`)}
+            </div>`;
+        if (!riders.length) {
+            return html`${chips}${emptyState('🛵', 'No delivery partners yet', 'Add one in the Users tab with the Delivery partner role.',
+                html`<button class="btn btn-primary" type="button" data-tab="users">Go to Users</button>`)}`;
+        }
+        const sessionsRow = (r) => html`
+            <tr class="sub-row"><td colspan="9">
+                ${r.sessions.length ? html`
+                    <table class="table table-sub">
+                        <thead><tr><th>Date</th><th>Logged in</th><th>Logged out</th><th>Duration</th><th class="num">Orders</th><th>Ended by</th></tr></thead>
+                        <tbody>${r.sessions.map((s) => html`
+                            <tr>
+                                <td>${fmtDate(s.startedAt)}</td>
+                                <td>${fmtTime(s.startedAt)}</td>
+                                <td>${s.isOpen ? html`<span class="ok">● Online now</span>` : fmtTime(s.endedAt)}</td>
+                                <td>${fmtDuration(s.ms)}</td>
+                                <td class="num">${num(s.deliveries)}</td>
+                                <td class="muted small">${s.isOpen ? '–' : END_REASONS[s.endReason] || '–'}</td>
+                            </tr>`)}
+                        </tbody>
+                    </table>`
+                : html`<p class="muted small">No login sessions ${label}.</p>`}
+            </td></tr>`;
+        return html`
+            <div class="panel-head">${chips}</div>
+            <div class="kpis">
+                <div class="kpi card"><span>🟢 Online now</span><b>${num(riders.filter((r) => r.onlineSince).length)} <small class="muted">of ${num(riders.length)}</small></b></div>
+                <div class="kpi card"><span>⏱️ Login hours</span><b>${fmtDuration(sum('loginMs'))}</b></div>
+                <div class="kpi card"><span>📦 Deliveries</span><b>${num(sum('deliveries'))}</b></div>
+                <div class="kpi card"><span>💰 Rider pay</span><b>${money(sum('earnings'))}</b></div>
+            </div>
+            <div class="card table-wrap">
+                <table class="table riders-table">
+                    <thead><tr><th>Rider</th><th>Status</th><th>First login</th><th>Last logout</th><th>Login hours</th><th class="num">Deliveries</th><th class="num">Pay</th><th class="num">Cash collected</th><th><span class="sr-only">Sessions</span></th></tr></thead>
+                    <tbody>${riders.map((r) => {
+                        const open = state.openRider === String(r._id);
+                        return html`
+                            <tr class="rider-row ${open ? 'open' : ''}" data-rider="${r._id}">
+                                <td>
+                                    <div class="user-cell">
+                                        <span class="avatar" aria-hidden="true">${(r.name || '?').trim().charAt(0).toUpperCase()}</span>
+                                        <div><b>${r.name}</b><span class="block muted small">${r.phone || r.email}</span></div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="block small ${r.onlineSince ? 'ok' : 'muted'}">${r.onlineSince ? `● Online since ${fmtTime(r.onlineSince)}` : '○ Offline'}</span>
+                                    ${r.activeOrders ? html`<span class="block muted small">${r.activeOrders} active order${r.activeOrders === 1 ? '' : 's'}</span>` : ''}
+                                </td>
+                                <td>${r.firstLoginAt ? fmtDateTime(r.firstLoginAt) : '–'}</td>
+                                <td>${r.onlineSince && state.hoursRange !== 'yesterday' && state.hoursRange !== 'lastweek' ? html`<span class="ok">Online now</span>` : r.lastLogoutAt ? fmtDateTime(r.lastLogoutAt) : '–'}</td>
+                                <td><b>${fmtDuration(r.loginMs)}</b></td>
+                                <td class="num">${num(r.deliveries)}</td>
+                                <td class="num ok">${money(r.earnings)}</td>
+                                <td class="num">${money(r.cash)}</td>
+                                <td class="row-actions">
+                                    <button type="button" class="btn btn-ghost btn-sm" data-action="rider-sessions" data-id="${r._id}" aria-expanded="${String(open)}">
+                                        ${num(r.sessions.length)} session${r.sessions.length === 1 ? '' : 's'} ${open ? '▴' : '▾'}
+                                    </button>
+                                </td>
+                            </tr>
+                            ${open ? sessionsRow(r) : ''}`;
+                    })}</tbody>
+                </table>
+            </div>
+            <p class="muted small users-note">Login hours count while a rider is online: from logging in (or tapping Go online) until going offline or logging out. A session ends by itself after 2 hours without activity. Pay is per delivered order; cash is what riders collected from customers and should hand in.</p>`;
+    };
+
     const render = () => {
         setHTML(el, html`
             <div class="page-head page-head-row">
@@ -232,9 +317,10 @@ export async function adminView(el) {
             <div class="tabs" role="tablist">
                 <button type="button" role="tab" class="tab ${state.tab === 'orders' ? 'active' : ''}" data-tab="orders" aria-selected="${state.tab === 'orders'}">🧾 Orders</button>
                 <button type="button" role="tab" class="tab ${state.tab === 'menu' ? 'active' : ''}" data-tab="menu" aria-selected="${state.tab === 'menu'}">🍲 Menu</button>
+                <button type="button" role="tab" class="tab ${state.tab === 'riders' ? 'active' : ''}" data-tab="riders" aria-selected="${state.tab === 'riders'}">🛵 Riders</button>
                 <button type="button" role="tab" class="tab ${state.tab === 'users' ? 'active' : ''}" data-tab="users" aria-selected="${state.tab === 'users'}">👥 Users</button>
             </div>
-            <div class="tab-panel">${state.tab === 'orders' ? ordersPanel() : state.tab === 'menu' ? menuPanel() : usersPanel()}</div>`);
+            <div class="tab-panel">${state.tab === 'orders' ? ordersPanel() : state.tab === 'menu' ? menuPanel() : state.tab === 'riders' ? ridersPanel() : usersPanel()}</div>`);
     };
 
     // Admin creates an account for someone else and picks its role
@@ -403,6 +489,27 @@ export async function adminView(el) {
             if (state.tab === 'users') {
                 await withBusy(null, async () => { await loadUsers(); if (el.isConnected && state.tab === 'users') render(); });
             }
+            if (state.tab === 'riders') {
+                await withBusy(null, async () => { await loadHours(); if (el.isConnected && state.tab === 'riders') render(); });
+            }
+            return;
+        }
+
+        const hoursChip = e.target.closest('[data-hours-range]');
+        if (hoursChip) {
+            state.hoursRange = hoursChip.dataset.hoursRange;
+            state.openRider = null;
+            render();
+            await withBusy(null, async () => { await loadHours(); if (el.isConnected) render(); });
+            return;
+        }
+
+        // Riders tab: click a rider (or the sessions button) to show / hide their login sessions
+        const riderRow = e.target.closest('[data-action="rider-sessions"]') || (!e.target.closest('a, button') && e.target.closest('tr[data-rider]'));
+        if (riderRow) {
+            const id = riderRow.dataset.id || riderRow.dataset.rider;
+            state.openRider = state.openRider === id ? null : id;
+            render();
             return;
         }
 
@@ -500,7 +607,13 @@ export async function adminView(el) {
 
     const timer = setInterval(async () => {
         // Don't redraw under an open dialog, on other tabs, or while a rider picker is open
-        if (document.hidden || state.tab !== 'orders' || document.querySelector('.modal-wrap')) return;
+        if (document.hidden || document.querySelector('.modal-wrap')) return;
+        // Riders tab: keep login hours and who is online up to date
+        if (state.tab === 'riders') {
+            try { await loadHours(); if (el.isConnected && state.tab === 'riders') render(); } catch { /* next tick */ }
+            return;
+        }
+        if (state.tab !== 'orders') return;
         if (el.contains(document.activeElement) && document.activeElement.matches('select')) return;
         try { await Promise.all([loadOrders(), loadRiders()]); if (el.isConnected) render(); } catch { /* next tick */ }
     }, POLL_MS);

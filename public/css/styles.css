@@ -744,6 +744,14 @@ legend { font-weight: 600; font-size: .88rem; color: var(--ink-2); padding: 0 6p
 .earning-box b { color: var(--green); font-size: 1.2rem; }
 .order-detail h1 .badge, .page-head h1 .badge { vertical-align: middle; font-size: .8rem; }
 
+/* Admin → Riders */
+.riders-table .rider-row { cursor: pointer; }
+.riders-table .rider-row:hover td, .riders-table .rider-row.open td { background: rgba(255, 31, 61, .05); }
+.riders-table .sub-row > td { padding: 0 16px 14px 64px; background: rgba(0, 0, 0, .25); white-space: normal; }
+.table-sub { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 4px; font-size: .86rem; }
+.table-sub th, .table-sub td { padding: 8px 12px; }
+.kpi b small { font-size: .9rem; font-weight: 600; }
+
 /* ---- Page transition ---------------------------------------------------- */
 .view-enter { animation: enter .25s ease; }
 @keyframes enter { from { opacity: 0; transform: translateY(6px); } }

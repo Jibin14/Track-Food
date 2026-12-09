@@ -1,7 +1,7 @@
 const Order = require('../models/orderModel');
 const Shift = require('../models/shiftModel');
 const ErrorHandler = require('../utils/errorHandler');
-const { earningFor, closeStale, goOnline, goOffline } = require('../utils/shifts');
+const { earningFor, msInRange, closeStale, goOnline, goOffline } = require('../utils/shifts');
 const { round2 } = require('../utils/pricing');
 
 // Everything here is for users with the "delivery" role (see routes/deliveryRoutes.js).
@@ -40,13 +40,6 @@ const preview = (o) => ({
 const active = (o) => ({ ...o.toObject(), earning: earningFor(o) });
 
 const shiftInfo = (s) => (s ? { _id: s._id, startedAt: s.startedAt, lastSeenAt: s.lastSeenAt } : null);
-
-// Milliseconds of a shift that fall inside [from, to)
-const msInRange = (s, from, to) => {
-    const start = Math.max(new Date(s.startedAt).getTime(), from.getTime());
-    const end = Math.min(s.endedAt ? new Date(s.endedAt).getTime() : Date.now(), to.getTime());
-    return Math.max(0, end - start);
-};
 
 const parseDate = (v) => {
     if (!v) return null;

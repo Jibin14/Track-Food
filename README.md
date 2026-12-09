@@ -4,7 +4,7 @@ Order food and track your nutrition in one app, built with Express, MongoDB and 
 
 - **Ordering:** a menu with search and filters, a cart, checkout (cash on delivery) and live order status.
 - **Food diary:** log meals, set calorie and macro goals, see a 7-day chart, and add a delivered order to the diary in one click.
-- **Admin panel:** move orders through their statuses, assign riders, manage the menu, and set account roles (user, delivery partner, admin).
+- **Admin panel:** move orders through their statuses, assign riders, manage the menu, and set account roles (user, delivery partner, admin). The **Riders** tab shows each driver's login hours, sessions, deliveries, pay and cash collected for today, yesterday, this or last week, or this month.
 - **Delivery partner app:** riders get their own app instead of the menu, cart and tracker:
   - **Home:** an online/offline switch, today's earnings, orders, login hours and cash in hand, the current order (pickup → drop, call the customer, directions) and new order requests.
   - **History:** delivered orders by day, with what was earned on each.

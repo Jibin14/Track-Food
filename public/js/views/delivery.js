@@ -42,7 +42,7 @@ const overlapMs = (s, from, to) => {
     return Math.max(0, end - start);
 };
 
-const RANGES = {
+export const RANGES = {
     today: { label: 'Today', get: (n) => [startOfDay(n), addDays(startOfDay(n), 1)] },
     yesterday: { label: 'Yesterday', get: (n) => [addDays(startOfDay(n), -1), startOfDay(n)] },
     week: { label: 'This week', get: (n) => [startOfWeek(n), addDays(startOfWeek(n), 7)] },
@@ -57,7 +57,7 @@ const rangeChips = (keys, current) => html`
 const loadActivity = (from, to) =>
     api(`/delivery/activity?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`);
 
-const END_REASONS = { offline: 'Went offline', logout: 'Logged out', timeout: 'Inactive', role_changed: 'Role changed' };
+export const END_REASONS = { offline: 'Went offline', logout: 'Logged out', timeout: 'Inactive', role_changed: 'Role changed' };
 
 const payText = () => {
     const p = store.config?.riderPay;

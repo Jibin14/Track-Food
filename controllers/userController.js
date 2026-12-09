@@ -7,6 +7,8 @@ const shifts = require('../utils/shifts');
 const ROLES = User.schema.path('role').enumValues; // ['user', 'delivery', 'admin']
 const ROLE_NAMES = { user: 'a regular user', delivery: 'a delivery partner', admin: 'an admin' };
 const MAX_USERS = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_RANGE_DAYS = 62;
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -146,4 +148,67 @@ exports.updateUserRole = async (req, res) => {
         message: `${target.name} is now ${ROLE_NAMES[role]}`,
         user: { _id: target._id, name: target.name, email: target.email, role: target.role },
     });
+};
+
+// GET /api/users/riders/hours?from=ISO&to=ISO   (admin)
+// Every delivery partner's login sessions, login hours, deliveries and pay in the period
+exports.getRiderHours = async (req, res) => {
+    const now = new Date();
+    const parse = (v) => { const d = v ? new Date(String(v)) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
+    const to = parse(req.query.to) || now;
+    let from = parse(req.query.from) || new Date(to.getTime() - 7 * DAY_MS);
+    if (from >= to) throw new ErrorHandler('"from" must be before "to"', 400);
+    if (to - from > MAX_RANGE_DAYS * DAY_MS) from = new Date(to.getTime() - MAX_RANGE_DAYS * DAY_MS);
+
+    await shifts.closeStale();
+    const riders = await User.find({ role: 'delivery' }).select('name email phone').sort({ name: 1 }).lean();
+    const ids = riders.map((r) => r._id);
+
+    const [sessions, delivered, active] = await Promise.all([
+        Shift.find({ partner: { $in: ids }, startedAt: { $lt: to }, $or: [{ endedAt: null }, { endedAt: { $gt: from } }] })
+            .sort({ startedAt: -1 }).limit(5000).lean(),
+        Order.find({ deliveryPartner: { $in: ids }, statusHistory: { $elemMatch: { status: 'delivered', at: { $gte: from, $lt: to } } } })
+            .select('deliveryPartner total paymentMethod deliveryFee riderEarning statusHistory').lean(),
+        Order.aggregate([
+            { $match: { deliveryPartner: { $in: ids }, status: { $in: ['placed', 'preparing', 'out_for_delivery'] } } },
+            { $group: { _id: '$deliveryPartner', n: { $sum: 1 } } },
+        ]),
+    ]);
+    const openNow = await Shift.find({ partner: { $in: ids }, isOpen: true }).select('partner startedAt').lean();
+    const onlineSince = new Map(openNow.map((s) => [String(s.partner), s.startedAt]));
+    const activeBy = new Map(active.map((a) => [String(a._id), a.n]));
+    const round2 = (n) => Math.round(n * 100) / 100;
+    const deliveredAt = (o) => new Date(o.statusHistory.find((h) => h.status === 'delivered').at).getTime();
+
+    const rows = riders.map((r) => {
+        const key = String(r._id);
+        const mine = sessions.filter((s) => String(s.partner) === key);
+        const orders = delivered.filter((o) => String(o.deliveryPartner) === key);
+        const inRange = mine.map((s) => ({ s, ms: shifts.msInRange(s, from, to) })).filter((x) => x.ms > 0);
+        const starts = inRange.map(({ s }) => Math.max(new Date(s.startedAt).getTime(), from.getTime()));
+        const closed = inRange.filter(({ s }) => !s.isOpen).map(({ s }) => Math.min(new Date(s.endedAt).getTime(), to.getTime()));
+        return {
+            _id: r._id,
+            name: r.name,
+            email: r.email,
+            phone: r.phone || '',
+            onlineSince: onlineSince.get(key) ?? null,
+            activeOrders: activeBy.get(key) ?? 0,
+            loginMs: inRange.reduce((sum, x) => sum + x.ms, 0),
+            firstLoginAt: starts.length ? new Date(Math.min(...starts)) : null,
+            lastLogoutAt: closed.length ? new Date(Math.max(...closed)) : null,
+            deliveries: orders.length,
+            earnings: round2(orders.reduce((sum, o) => sum + (o.riderEarning ?? shifts.earningFor(o)), 0)),
+            cash: round2(orders.filter((o) => o.paymentMethod === 'cod').reduce((sum, o) => sum + o.total, 0)),
+            sessions: inRange.map(({ s, ms }) => ({
+                _id: s._id, startedAt: s.startedAt, endedAt: s.endedAt, isOpen: s.isOpen, endReason: s.endReason, ms,
+                deliveries: orders.filter((o) => {
+                    const t = deliveredAt(o);
+                    return t >= new Date(s.startedAt).getTime() && t <= (s.endedAt ? new Date(s.endedAt).getTime() : Date.now());
+                }).length,
+            })),
+        };
+    });
+
+    res.status(200).json({ success: true, from, to, riders: rows });
 };

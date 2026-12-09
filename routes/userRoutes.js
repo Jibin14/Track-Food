@@ -1,5 +1,5 @@
 const express = require('express');
-const { getAllUsers, createUser, updateUserRole } = require('../controllers/userController');
+const { getAllUsers, createUser, updateUserRole, getRiderHours } = require('../controllers/userController');
 const { isAuthenticated, authorizeRoles } = require('../middleware/auth');
 
 const router = express.Router();
@@ -8,6 +8,7 @@ const router = express.Router();
 router.use(isAuthenticated, authorizeRoles('admin'));
 
 router.route('/').get(getAllUsers).post(createUser);
+router.get('/riders/hours', getRiderHours);
 router.patch('/:id/role', updateUserRole);
 
 module.exports = router;
