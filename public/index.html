@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0a0a0c">
+    <title>TrackFood · Order &amp; track your food</title>
+    <meta name="description" content="Order healthy, tasty food and track your calories and macros in one place.">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍽️</text></svg>">
+    <link rel="stylesheet" href="/css/styles.css">
+    <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+    <a class="skip-link" href="#view">Skip to content</a>
+
+    <header class="topbar">
+        <div class="container topbar-inner">
+            <a href="#/" class="brand" aria-label="TrackFood home">
+                <span class="brand-mark" aria-hidden="true">🍽️</span>
+                <span>Track<b>Food</b></span>
+            </a>
+            <nav class="nav" id="nav" aria-label="Main"></nav>
+            <div class="topbar-actions">
+                <button class="cart-btn" id="cartBtn" type="button" aria-label="Open cart">
+                    <span aria-hidden="true">🛒</span>
+                    <span class="cart-btn-label">Cart</span>
+                    <span class="cart-count" id="cartCount" hidden>0</span>
+                </button>
+                <div id="userArea" class="user-area"></div>
+            </div>
+        </div>
+    </header>
+
+    <main class="container page" id="view" tabindex="-1">
+        <div class="loading"><span class="spinner" aria-hidden="true"></span>Loading…</div>
+    </main>
+
+    <div class="backdrop" id="backdrop" hidden></div>
+    <aside class="drawer" id="cartDrawer" aria-label="Cart" aria-hidden="true" inert></aside>
+
+    <div id="modalRoot"></div>
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>
