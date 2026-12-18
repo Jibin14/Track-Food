@@ -1,0 +1,16 @@
+# Render Blueprint: New > Blueprint in the Render dashboard, then pick this repo.
+services:
+  - type: web
+    name: track-food
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_URI
+        sync: false # paste your MongoDB Atlas connection string when Render asks
+      - key: JWT_SECRET_KEY
+        generateValue: true
